@@ -12,11 +12,13 @@
 | `nickname` | **不支持**，`users` 无此列 | 若申请 `profile` 返回 `null`（或第二阶段新增字段后返回） | 可选 | `profile` | 当前游戏内昵称可由 O-SIM 自行维护；不得用真实姓名冒充昵称 |
 | `avatar_url` | **不支持**，无头像字段/上传能力 | 若申请 `profile` 返回 `null`（或后续新增后返回） | 可选 | `profile` | 现阶段上传文件仅支持 PDF，不是头像 |
 | `real_name` | `users.name`，用户注册/申请时自行填写，教练可审核/修改 | 仅在授予 `osim:real_name` 时返回 `real_name` | 敏感 | `osim:real_name` | 当前仅代表自行填写 + 队伍审核，不等于正式实名认证；默认不返回 |
-| `real_name_verified` | **当前不存在正式实名认证**，无字段 | 返回布尔值；当前真实用户应为 `false`（除非后续完成正式核验） | 必要（资格判断）/但需按策略 | `osim:identity` | 不能把教练注册审核直接置为 `true` |
-| `verification_type` | 当前无实名认证模型；可区分“自行填写”和“教练审核注册/资料”的流程 | `none` / `team_review` / `formal_real_name`（拟新增） | 敏感（与实名相关） | `osim:real_name` | `team_review` 明确表示队伍身份审核，不等于实名认证 |
-| `verified_at` | 当前无该字段；审核时间仅可从 `updated_at`/审计日志间接获取且不可靠 | 拟新增记录审核/认证完成时间，未知为 `null` | 敏感 | `osim:real_name` | 队伍审核时间或正式认证时间需区分来源，ISO 8601 UTC |
+| `real_name_verified` | **当前不存在正式实名认证**，无字段 | `osim:identity` 下必返布尔值；当前真实用户为 `false`（除非后续完成正式核验）；缺失按未证明/否处理 | 必要（资格判断）/但需按策略 | `osim:identity` | 不能把教练注册审核直接置为 `true` |
+| `verification_type` | 当前无实名认证模型；可区分“自行填写”和“教练审核注册/资料”的流程 | `none` / `team_review` / `formal_real_name`（拟新增） | 敏感（与实名相关） | `osim:real_name` | `team_review` 明确表示队伍身份审核，不等于实名认证；未授权时省略 |
+| `verified_at` | 当前无该字段；审核时间仅可从 `updated_at`/审计日志间接获取且不可靠 | 拟新增记录审核/认证完成时间，未知为 `null` | 敏感 | `osim:real_name` | 队伍审核时间或正式认证时间需区分来源，ISO 8601 UTC；未授权时省略 |
+| `iss` | 平台 `issuer` 配置（第二阶段） | UserInfo 返回，与 Discovery `issuer` 精确一致 | 必要（发行者校验） | `osim:identity` | O-SIM 校验 ID Token 与 UserInfo 的 `iss`；`sub` 必须与 ID Token/已关联身份一致 |
+| `profile_revision` | 第二阶段新增账号级版本 | UserInfo 与状态接口返回同一单调整数 | 必要（变更检测） | `osim:identity`（状态接口使用服务凭证） | 资料/账号/角色/成员/实名变化递增，普通登录不递增；无逐成员版本 |
 | `school_id` | **无学校表**；当前隐含深圳技术大学 | 配置化 `ORG_SCHOOL_ID`；每个 membership 内返回 | 必要（多组织识别） | `osim:identity` | 需负责人确认稳定标识，如 `sztu`；未来支持多学校 |
-| `school_name` | 前端品牌为深圳技术大学，但无数据库字段 | 配置化 `ORG_SCHOOL_NAME`；每个 membership 内返回 | 必要 | `osim:identity` | 示例值“深圳技术大学”，实际以配置为准 |
+| `school_name` | 前端品牌为深圳技术大学，但无数据库字段 | 配置化 `ORG_SCHOOL_NAME`；每条 membership 必返字符串 | 必要 | `osim:identity` | 示例值“深圳技术大学”，实际以配置为准 |
 | `team_id` | **无队伍表**；当前只有单支定向越野队 | 配置化 `ORG_TEAM_ID`；每个 membership 内返回 | 必要 | `osim:identity` | 未来多队伍时作为稳定键 |
 | `team_name` | 无队伍字段（页面标题/说明体现） | 配置化 `ORG_TEAM_NAME`；每个 membership 内返回 | 必要 | `osim:identity` | 示例值“深圳技术大学定向越野队” |
 | `member_id` | 无独立成员表；当前账号即成员 | 单队伍阶段可等于 `users.id`；多队伍阶段为成员关系唯一 ID | 必要 | `osim:identity` | O-SIM 关联游戏账号必须用 `sub`，不要用 `member_id` |
@@ -34,7 +36,7 @@
 
 ## 2. 现有能力需要补充的项（第二阶段改造）
 
-1. **资料变更时间/版本**：新增 `profile_updated_at`（ISO 或内部存储）与 `profile_revision`（整数递增）或统一版本表；避免现有 `users.updated_at` 被登录刷新污染。所有资料修改、成员状态切换、角色/职位变化、账号状态变化、实名状态变更均更新版本；普通登录不更新。
+1. **资料变更时间/版本**：新增 `profile_updated_at`（ISO 或内部存储）与**账号级** `profile_revision`（单调整数）；避免现有 `users.updated_at` 被登录刷新污染。所有资料修改、成员状态切换、角色/职位变化、账号状态变化、实名状态变更均递增版本；普通登录不递增。UserInfo（`osim:identity`）与状态接口返回同一版本；无逐成员版本字段，同一用户每个 `(school_id, team_id)` 最多一条当前成员关系。
 2. **实名/队伍审核模型**：
    - 新增 `identity_verifications` 记录表，支持 `team_review`、`formal_real_name`、`none` 等层级及撤销；
    - 现阶段注册审核/资料审核可视为 `team_review`，但需在第二阶段明确记录审核完成时间与审核来源，不能直接当作 `formal_real_name`；
@@ -51,6 +53,9 @@
 
 ```json
 {
+  "iss": "https://<PLATFORM_PUBLIC_ORIGIN>",
+  "sub": "0123456789abcdef0123456789abcdef",
+  "profile_revision": 7,
   "memberships": [
     {
       "school_id": "sztu",
@@ -71,8 +76,9 @@
 
 - 用 `(issuer, sub)` 找到一个游戏账号；
 - 按 `team_id` 分别判断该用户在各队伍中的身份/角色/状态；
+- **同一 `(school_id, team_id)` 正常情况下最多一条当前记录**；若收到重复/冲突记录，不得按数组顺序、登录时间或其他队伍状态取“最新”，应暂停该队伍权益并重新获取最新 UserInfo/状态接口；
 - 不得因为一条 membership 为 `inactive` 就删除游戏账号或其他队伍的权益；
-- 同一队伍内同一用户理论上只有一条有效 membership，若收到多条以 `updated_at`/`profile_revision` 较新者为准并向平台告警。
+- 若 `profile_revision` 缺失或倒退，或冲突/成员变化发生在关键操作前，重新获取最新 UserInfo/状态后再决定，不按旧缓存提权。
 
 ## 4. `member_role` 映射
 
@@ -101,17 +107,19 @@
 
 ## 6. 字段分级汇总
 
-### 6.1 必要字段（第一阶段默认 scope：`openid osim:identity offline_access`）
+### 6.1 必要字段（第一阶段 O-SIM 默认 scope：`openid osim:identity offline_access`）
 
+- `iss`（UserInfo 返回，须与 Discovery `issuer` 精确一致）
 - `sub` / `user_id`
 - `account_status`
-- `real_name_verified`（布尔状态，供游戏判断是否需要实名相关流程；当前真实值为 `false`）
-- `memberships[].school_id`、`school_name`
+- `real_name_verified`（必返布尔；当前真实值为 `false`；缺失按未证明/否处理）
+- `profile_revision`（账号级单调版本，与状态接口一致）
+- `updated_at`（Unix 秒；与 `profile_revision` 对应的最后变更时间）
+- `memberships[].school_id`、`school_name`（`school_name` 必返字符串）
 - `memberships[].team_id`、`team_name`
 - `memberships[].member_id`
 - `memberships[].member_role`
 - `memberships[].member_status`
-- `updated_at` / `profile_revision`（变更检测，可选但建议提供）
 
 ### 6.2 可选字段
 
@@ -130,6 +138,7 @@
 
 ```json
 {
+  "iss": "https://<PLATFORM_PUBLIC_ORIGIN>",
   "sub": "0123456789abcdef0123456789abcdef",
   "user_id": "0123456789abcdef0123456789abcdef",
   "account_status": "enabled",
@@ -151,6 +160,8 @@
   ]
 }
 ```
+
+> 同主体同版本示例时间：`updated_at=1797926400` 对应 `2026-12-22T08:00:00Z`；状态接口示例的 `profile_updated_at` 与此一致，`checked_at` 仅表示本次检查时间。`nickname`/`avatar_url` 仅在申请 `profile` 时可能返回（当前为 `null`），默认示例省略。
 
 申请 `osim:real_name` 后追加（示例为虚构用户，且仅有队伍审核、未完成正式实名）：
 

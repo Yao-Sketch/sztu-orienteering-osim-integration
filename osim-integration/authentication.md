@@ -60,10 +60,11 @@
   "subject_types_supported": ["public"],
   "id_token_signing_alg_values_supported": ["RS256"],
   "scopes_supported": ["openid", "profile", "osim:identity", "osim:real_name", "offline_access"],
+  "osim_service_scopes_supported": ["osim.accounts.read"],
   "claims_supported": [
     "sub", "iss", "aud", "exp", "iat", "auth_time", "nonce",
     "user_id", "account_status", "real_name_verified", "memberships",
-    "nickname", "avatar_url", "updated_at",
+    "profile_revision", "nickname", "avatar_url", "updated_at",
     "real_name", "verification_type", "verified_at"
   ],
   "code_challenge_methods_supported": ["S256"],
@@ -78,7 +79,7 @@
 }
 ```
 
-> `scopes_supported` 中 `osim:identity`、`osim:real_name` 为自定义 scope；OIDC 库可能按 `:` 校验 scope 字符，需要在实现阶段验证 adapter/配置兼容性。
+> `scopes_supported` 中 `osim:identity`、`osim:real_name` 为自定义用户 scope；`osim_service_scopes_supported` 仅用于服务端 `client_credentials`（`osim.accounts.read`），**不得向普通用户申请**。OIDC 库可能按 `:` 校验 scope 字符，需要在实现阶段验证 adapter/配置兼容性。
 
 ---
 
@@ -87,7 +88,7 @@
 ### 3.1 issuer
 
 - 值为平台正式公网地址，形如 `https://<PLATFORM_PUBLIC_ORIGIN>`，无尾部斜杠、无查询参数、无片段。
-- 所有 ID Token、Access Token（若为 JWT）、内省响应、UserInfo 中 `iss` 必须完全等于 discovery 的 `issuer`。
+- 所有 ID Token、Access Token（若为 JWT）、内省响应、UserInfo 中若携带 `iss`，必须完全等于 discovery 的 `issuer`。平台会在 UserInfo 中返回 `iss`；O-SIM 必须先以 Discovery 的 `issuer` 精确核对 ID Token 的 `iss`，并核对 UserInfo 的 `iss`（若返回）与 Discovery 精确一致，以及 UserInfo 的 `sub` 与 ID Token/已关联身份一致。
 - 正式环境、测试环境使用**不同的 issuer**（不同域名/端口），O-SIM 必须把 issuer 纳为账号关联键的一部分，不能只按 `sub` 关联。
 - 迁移部署环境时不得悄悄复用旧 issuer；若必须更换域名，需双方制定迁移窗口及新旧 issuer 映射，不得自动合并账号。
 
@@ -119,10 +120,11 @@
 | Scope | 必要性 | 返回字段 | 说明 |
 | --- | --- | --- | --- |
 | `openid` | 必需 | `sub` | OIDC 必需 |
-| `osim:identity` | 建议 O-SIM 必需 | `user_id`（同 `sub`）、`account_status`、`real_name_verified`、`memberships[]`、`updated_at` | 账号状态、队伍/角色/在队状态 |
+| `osim:identity` | 建议 O-SIM 必需 | `user_id`（同 `sub`）、`account_status`、`real_name_verified`、`memberships[]`、`profile_revision`、`updated_at` | 账号状态、队伍/角色/在队状态；当前 O-SIM 默认申请 |
 | `offline_access` | 需要 Refresh Token 时必需 | 无额外字段 | 发放 Refresh Token |
-| `profile` | 可选 | `nickname`、`avatar_url`（当前均为 `null`） | 当前系统无昵称/头像字段 |
+| `profile` | 可选，首期不申请 | `nickname`、`avatar_url`（当前均为 `null`） | 当前系统无昵称/头像字段 |
 | `osim:real_name` | 敏感、默认不申请 | `real_name`、`verification_type`、`verified_at` | 仅实名参赛等必要场景，需用户明确同意 |
+| `osim.accounts.read` | 仅服务端客户端凭证 | 无用户 claims | 仅 `client_credentials`；不得向普通用户申请或授权 |
 
 说明：
 
@@ -134,23 +136,26 @@
 
 ### 4.2 UserInfo / ID Token Claims
 
-- `sub`：永久用户标识，必返。
+- `iss`：UserInfo 响应返回，必须与 Discovery 的 `issuer` 精确一致。
+- `sub`：永久用户标识，必返；O-SIM 必须校验 UserInfo 的 `sub` 与 ID Token/已关联身份一致。
 - `user_id`：与 `sub` 相同的兼容别名，必返。
 - `account_status`：`enabled`（当前可认证态）；状态查询 API 还可能返回 `disabled`/`pending`/`rejected`/`deactivated`（预留）。持有有效访问令牌时通常为 `enabled`。
-- `real_name_verified`：布尔值，是否完成**正式实名认证**。当前系统没有正式实名认证能力，因此第二阶段初期对真实用户返回 `false`，除非产品确认新增受控实名核验流程。
-- `memberships`：数组，每项包含：
-  - `school_id`、`school_name`
+- `real_name_verified`：**必返布尔值**，是否完成**正式实名认证**。当前系统没有正式实名认证能力，因此第二阶段初期对真实用户返回 `false`，除非产品确认新增受控实名核验流程；若旧响应缺失该字段，O-SIM 按“未证明/否”处理。
+- `profile_revision`：**账号级单调整数**，所有资料/角色/成员/账号/实名状态变化时递增，普通登录不递增；UserInfo（`osim:identity`）与状态接口返回同一版本。无逐成员版本字段。
+- `memberships`：数组，每项包含（同一用户每个 `(school_id, team_id)` 最多一条当前记录）：
+  - `school_id`、`school_name`（`school_name` 必返字符串）
   - `team_id`、`team_name`
   - `member_id`
   - `member_role`：`member`（学生/队员）、`team_captain`（教练职位“队长”）、`coach`（教练职位“教练”）、`training_staff`（教练职位“赛训组”）
   - `member_status`：`active`（在役/在职）、`inactive`（非在役/退队/毕业）、`trial`（试训）、`invalid`（无效数据；正常认证流程不应返回）
   - `joined_on`：入队日期 `YYYY-MM-DD` 或 `null`
   - `ended_on`：离队/停止计算队龄日期 `YYYY-MM-DD` 或 `null`
-- `updated_at`：用户身份/资料最后变更时间，建议遵循 OIDC 标准使用 Unix 秒（整数）；与现有 `users.updated_at` 不同，Phase 2 必须使用独立 `profile_updated_at`/`profile_revision`，避免登录刷新导致误判。
-- `nickname`、`avatar_url`：当前返回 `null`。
-- `real_name`：真实姓名（敏感），仅在授予 `osim:real_name` 时返回；来源为 `users.name`，属于用户填写 + 教练审核，不等同于正式实名认证。
-- `verification_type`：`none` | `team_review` | `formal_real_name`（拟新增枚举）；`team_review` 仅表示队伍身份审核，不等同于实名认证。
-- `verified_at`：对应审核/认证完成时间（ISO 8601 UTC），未知为 `null`。
+  - 若同一 `(school_id, team_id)` 出现重复/冲突记录，O-SIM 不得按数组顺序取“最新”，应暂停该队权益并重新获取 UserInfo/状态；若 `profile_revision` 缺失或倒退，不得据此提权，关键操作前重新查询。
+- `updated_at`：用户身份/资料最后变更时间，遵循 OIDC 标准使用 Unix 秒（整数）；与现有 `users.updated_at` 不同，Phase 2 必须使用独立 `profile_updated_at`/`profile_revision`，避免登录刷新导致误判。
+- `nickname`、`avatar_url`：当前返回 `null`（仅在授予 `profile` 时可能返回）。
+- `real_name`：真实姓名（敏感），仅在授予 `osim:real_name` 时返回；来源为 `users.name`，属于用户填写 + 教练审核，不等同于正式实名认证。未授权时**省略**该字段。
+- `verification_type`：`none` | `team_review` | `formal_real_name`（拟新增枚举）；`team_review` 仅表示队伍身份审核，不等同于实名认证。未授权 `osim:real_name` 时省略。
+- `verified_at`：对应审核/认证完成时间（ISO 8601 UTC），未知为 `null`。未授权 `osim:real_name` 时省略。
 
 > 重要：当前数据库没有 `verified_at`、`verification_type`、`real_name_verified` 字段，以上为第二阶段拟新增模型；现有能力只能根据审核记录标注为“队伍身份审核”，不能宣称已完成实名认证。
 
@@ -222,7 +227,7 @@ sequenceDiagram
 
 ### 5.3 Windows 客户端流程（系统浏览器 + 统一后端回调 + 深链回传）
 
-推荐方案（不把 Client Secret 放进客户端）：
+推荐方案（不把 Client Secret 放进客户端；**三端统一由 O-SIM 后端创建并保存校队侧 `state`、`nonce`、PKCE `code_verifier`**，设备只持一次性领取凭证）：
 
 ```mermaid
 sequenceDiagram
@@ -232,50 +237,56 @@ sequenceDiagram
   participant B as 系统默认浏览器
   participant S as O-SIM 后端
   participant P as 平台 IdP
-  D->>D: 生成 PKCE verifier/challenge、state、nonce、一次性设备轮询码（游戏侧）
-  D->>S: 请求启动校队登录（注册本次登录会话）
+  D->>S: 请求启动校队登录（携带设备一次性领取凭证摘要/设备绑定信息）
+  S->>S: 生成并保存本次事务：环境、client_id、回调、操作目的、state、nonce、PKCE code_verifier/challenge
+  S-->>D: 返回登录入口地址与浏览器事务绑定（不返回 verifier/平台 Token）
   D->>B: 打开系统浏览器到 S 的登录入口
-  B->>S: 302 到 P /oauth/authorize（client_id=<CLIENT_ID_WINDOWS>）
+  B->>S: 进入登录发起页
+  S-->>B: 302 到 P /oauth/authorize（client_id=<CLIENT_ID_WINDOWS>、state、nonce、code_challenge 等）
   B->>P: 用户登录平台账号（复用已有平台会话可免密）
   P->>U: 确认授权
   P-->>B: 302 到已登记的 Windows 回调地址（O-SIM 服务端 HTTPS 回调）
   B->>S: GET /auth/sztu/windows/callback?code=...&state=...
+  S->>S: 校验 state、时效、环境、原客户端并原子消费事务，取出 verifier
   S->>P: 服务端用 code + code_verifier + Client Secret 换 Token
-  S->>P: 获取 UserInfo，关联游戏账号
+  S->>P: 获取 UserInfo，校验 iss/sub，关联游戏账号
   S-->>B: 显示“请返回 O-SIM”页面，并触发 osim://auth/complete?ticket=<一次性短时票据>
   U->>D: 浏览器唤起客户端
-  D->>S: 用一次性 ticket 换取 O-SIM 自身游戏会话
-  S-->>D: 游戏会话
+  D->>S: 用一次性 ticket + 原设备证明换取 O-SIM 自身游戏会话
+  S-->>D: 游戏会话（平台 Token 不下发客户端）
 ```
 
+- **关于交接**：Windows 客户端不生成、不保存 `code_verifier`，也不参与平台换码；`state`、`nonce`、`code_verifier` 均在 O-SIM 后端生成、保存与消费。设备仅保存一次性领取凭证/原设备证明，票据建议 60 秒有效、一次使用、绑定设备和事务。
 - 客户端不持有平台 Client Secret、不直接访问平台 Token 端点；只持有 O-SIM 自己签发的一次性票据/游戏会话。
-- 回调地址登记到 O-SIM 服务端 HTTPS 域名下（不要求本机开端口）；如 O-SIM 更希望原生客户端直接作为 public client 使用回环地址（`http://127.0.0.1:<port>/callback`），也可登记为 `token_endpoint_auth_method=none` 的公共客户端，但必须使用 PKCE S256，且仍需把最终身份交给 O-SIM 后端校验/关联。
-- 自定义协议 `osim://` 仅用于 O-SIM 后端向客户端回传**一次性短时票据**，不传递授权码或平台 Token；票据建议 60 秒有效、一次使用、绑定设备随机标识。
+- 平台登记的回调地址是 O-SIM 服务端 HTTPS 域名下的回调（不要求本机开端口）。**自定义协议 `osim://auth/complete` 只是游戏后端唤起客户端的地址，不登记为平台 OAuth 回调**，也不传递授权码或平台 Token。
+- 如果 O-SIM 选择备选“浏览器展示一致确认码 + 客户端向后端短轮询配对事务”，平台回调地址与换码流程保持不变；平台仍只登记 O-SIM 后端 HTTPS 回调。
+- 若将来改为原生 public client 直连（不经游戏后端），需另行评审并保证客户端无 Secret、PKCE S256、回环/安全回调；当前推荐方案不需要 `token_endpoint_auth_method=none`。
 
 ### 5.4 Android 客户端流程（系统浏览器 + App Links）
 
-推荐方案与 Windows 类似：
+推荐方案与 Windows 类似，且同样由 **O-SIM 后端**统一创建/保存校队侧 `state`、`nonce`、`code_verifier`：
 
-- 系统浏览器打开授权地址，回调优先使用 **HTTPS App Links**（O-SIM 域名下的已登记路径），并通过 `assetlinks.json` 声明 Android 包名与签名证书 SHA-256 指纹；或使用 O-SIM 服务端 HTTPS 回调页再通过 App Link 回传一次性票据。
-- 不推荐未验证的自定义 scheme 作为唯一生产方案（其他应用可能抢占 scheme）；若测试阶段使用 `osim://auth/callback`，必须绑定 state + PKCE，并尽快迁移到 App Links。
-- 客户端不内置 Client Secret；即使使用 public client，也必须 PKCE S256；推荐仍由 O-SIM 后端换码。
-- Android 应用包名、Debug/Release 签名指纹由 O-SIM 团队提供；平台侧仅对 HTTPS 回调做精确白名单，不直接校验证书指纹（由 App Links 验证保证）。
+- 系统浏览器打开 O-SIM 后端登录入口，平台回调统一为 O-SIM 后端已登记的 HTTPS 回调（拟议 `G{环境}/auth/sztu/android/callback`）；O-SIM 后端完成换码并校验 `iss`/`sub`/`nonce` 后，再通过已验证的 **HTTPS App Links**（拟议 `W/app/auth/complete`，由 O-SIM 的 `assetlinks.json` 声明包名与签名证书 SHA-256 指纹）或原设备配对事务向应用回传 **60 秒一次性游戏票据**。平台**不登记** App Link 或自定义 scheme 为 OAuth 回调。
+- 唤起失败时使用原设备配对短轮询；不降级为任意未验证 scheme，不把平台 Token 或授权码传给客户端。
+- 不推荐未验证的自定义 scheme 作为生产方案；测试阶段若使用 `osim://...`，只用于 O-SIM 自己的票据回传，且必须绑定一次性票据、设备证明与有效期；平台侧仍只白名单 HTTPS 后端回调。
+- 客户端不内置 Client Secret；Android 正式信任由 O-SIM 的 `assetlinks.json` 与 Release 签名证书保证；平台仅对 O-SIM 后端 HTTPS 回调做精确白名单，不直接校验证书指纹。Debug/Release 签名 SHA-256 指纹由 O-SIM 团队提供，测试签名不加入正式域名信任列表。
 
-### 5.5 客户端注册方案：每平台独立 Client 还是统一后端？
+### 5.5 客户端注册方案：统一后端 + 每环境独立客户端
 
-建议：**一个 O-SIM 游戏后端承接换码，但为三个平台分别登记 Client ID 与各自回调路径/白名单**：
+接受 O-SIM 建议：**O-SIM 后端统一换码，每个环境登记 3 个 confidential 登录客户端 + 1 个仅状态查询的 confidential 服务客户端**：
 
-| 客户端 | 建议 Client 类型 | 回调地址示例 | 密钥位置 |
-| --- | --- | --- | --- |
-| 网页端 | confidential（BFF） | `https://<OSIM_WEB_ORIGIN>/auth/sztu/callback` | O-SIM 服务端 |
-| Windows 端 | confidential（O-SIM 服务端代收）或 public + PKCE | `https://<OSIM_API_ORIGIN>/auth/sztu/windows/callback` 或 `http://127.0.0.1:<port>/callback` | O-SIM 服务端 / 客户端无密钥 |
-| Android 端 | confidential（O-SIM 服务端代收）或 public + PKCE | `https://<OSIM_API_ORIGIN>/auth/sztu/android/callback` 或已验证 App Link | O-SIM 服务端 / 客户端无密钥 |
+| 客户端（每环境） | Client 类型 | 回调地址（拟议，完整 URI 待 O-SIM 提供） | 密钥位置 | 许可调用 |
+| --- | --- | --- | --- | --- |
+| 网页端 | confidential，网页同源后端 | `W{环境}/auth/sztu/callback`；注销返回 `W{环境}/auth/sztu/signed-out` | O-SIM 服务端 | 换码、刷新自己的授权、UserInfo、内省自己的授权、撤销自己的 Token |
+| Windows 端 | confidential，游戏后端代收 | `G{环境}/auth/sztu/windows/callback`；需要退出平台会话时 `G{环境}/auth/sztu/windows/signed-out` | O-SIM 服务端 | 同上（由游戏后端调用；设备深链不作为平台回调） |
+| Android 端 | confidential，游戏后端代收 | `G{环境}/auth/sztu/android/callback`；需要退出平台会话时 `G{环境}/auth/sztu/android/signed-out` | O-SIM 服务端 | 同上（由游戏后端调用；App Link 不作为平台回调） |
+| 状态查询服务端 | confidential，仅 `client_credentials` | **无回调、无注销返回地址** | O-SIM 服务端 | 仅状态接口（`osim.accounts.read`）；不得调用 UserInfo/内省/撤销用户 Token |
 
 原因：
 
-- 独立 Client ID 便于按平台审计、限流、撤销和配置不同回调地址与注销跳转。
-- 统一由 O-SIM 后端换码可以把 Token、Client Secret、授权同意状态集中管理，降低客户端被逆向/窃取风险。
-- 如果 O-SIM 选择“原生客户端 public client 直连 Token 端点 + 无 Client Secret”，平台同样支持（`token_endpoint_auth_method=none` + 强制 PKCE S256 + 精确回调白名单），但 O-SIM 需自行安全保存 Refresh Token 并承担设备侧风险。
+- 独立登录 Client ID 便于按平台审计、限流、撤销和配置不同回调地址与注销跳转；测试/正式环境分别登记，Client ID/Secret 不跨环境复用。
+- 统一由 O-SIM 后端换码可以把 Token、Client Secret、授权同意状态集中管理，降低客户端被逆向/窃取风险；设备深链只接收一次性票据。
+- **内省归属**：内省只能由原签发该授权的登录客户端执行（网页/Windows/Android 各自只能内省自己签发的 Token）；状态查询服务客户端仅调用 `/api/osim/v1/accounts/{sub}/status`，不存在跨客户端内省权限。
 
 ### 5.6 授权确认与同意
 
@@ -316,25 +327,27 @@ sequenceDiagram
 
 `POST /oauth/token`，`Content-Type: application/x-www-form-urlencoded`
 
-授权码模式：
+授权码模式（必填：`grant_type`、`code`、`redirect_uri`、`code_verifier`，以及客户端认证）：
 
 - `grant_type=authorization_code`
 - `code=<授权码>`
 - `redirect_uri=<与授权请求完全一致>`
 - `code_verifier=<PKCE 原始 verifier>`
 - 客户端认证：confidential 客户端使用 `Authorization: Basic base64(urlencode(client_id):urlencode(client_secret))`（推荐），或 `client_id` + `client_secret` 表单字段；public 客户端仅传 `client_id`。
+- 成功响应必须包含 `id_token`（请求包含 `openid` 时）、`access_token`、`token_type`、`expires_in`；授予 `offline_access` 时包含 `refresh_token`。
 
-刷新模式：
+刷新模式（必填：`grant_type`、`refresh_token`，以及客户端认证；`scope` 可选且不得扩大原授权）：
 
 - `grant_type=refresh_token`
 - `refresh_token=<当前 Refresh Token>`
 - 客户端认证同上；若使用 public 客户端则传 `client_id`。
+- 成功响应必须返回轮换后的新 `refresh_token`（授予 `offline_access` 时）、新 `access_token`、`token_type`、`expires_in`，按 OIDC 规则可返回新 `id_token`；旧 Refresh Token 立即失效。
 
-客户端凭证模式（仅自定义状态 API 等服务端调用）：
+客户端凭证模式（仅白名单服务端客户端；必填：`grant_type`、`scope`，以及客户端认证）：
 
 - `grant_type=client_credentials`
 - `scope=osim.accounts.read`
-- 仅对已授权的 confidential 客户端开放。
+- 仅对已授权的 confidential 服务客户端开放；不得返回 `id_token`/`refresh_token`，仅返回 `access_token`、`token_type`、`expires_in`、`scope`。
 
 ### 6.3 刷新与轮换规则
 
@@ -348,26 +361,28 @@ sequenceDiagram
 
 O-SIM 服务端（或接收 JWT 的资源服务）必须：
 
-1. 从 discovery 读取 `issuer`、`jwks_uri`；通过 HTTPS 获取 JWKS 并缓存。
-2. 按 `kid` 选择公钥，验证 RS256 签名。
-3. 校验 `iss` 等于配置的 issuer，`aud` 包含本客户端或允许的资源标识，`exp`/`nbf` 在时钟偏移内。
+1. 从 discovery 读取 `issuer`、`jwks_uri`；通过 HTTPS 获取 JWKS 并缓存（公开可缓存，建议 1 小时，未知 `kid` 限频刷新一次）。
+2. 按 `kid` 选择公钥，验证 RS256 签名；禁止接受 `alg=none` 或客户端指定算法。
+3. 校验 `iss` 精确等于 Discovery 的 `issuer`；`aud` 包含本客户端或允许的资源标识（适用时校验 `azp`）；`exp`/`iat`/`nbf`（如有）在 ±60 秒时钟偏移内。
 4. 校验 scope 包含所需权限；`sub` 存在且非空。
-5. ID Token 额外校验 `nonce` 与本次授权一致。
-6. 对敏感操作（授予校队身份权益、修改与校队身份绑定的数据、解绑等）使用内省或账号状态接口二次确认，不信任超过 15 分钟的旧状态。
+5. ID Token 额外校验 `nonce` 与本次授权一致；需要近期认证时校验 `auth_time`。
+6. 获取 UserInfo 后必须校验其 `sub` 与 ID Token/已关联身份的 `sub` 一致；若 UserInfo 返回 `iss`，必须与 Discovery 的 `issuer` 精确一致。
+7. 对敏感操作（授予校队身份权益、修改与校队身份绑定的数据、解绑等）以**原登录客户端**内省确认对应授权 `active=true`，并用服务端凭证调用状态接口确认 `account_status=enabled`、`authentication_allowed=true`；涉及队伍权益再确认 `team_access_allowed=true` 与目标队伍关系。不信任超过 15 分钟的旧状态。
+8. 若 `profile_revision` 与本地缓存不一致或倒退，先重新获取最新 UserInfo/状态；版本缺失/冲突时不得按旧记录提权。
 
-> 若 Access Token 采用不透明 Token，O-SIM 通过 `POST /oauth/token/introspection` 或 `GET /oauth/userinfo` 验证，不进行本地 JWT 解析。
+> 若 Access Token 采用不透明 Token，O-SIM 通过 `POST /oauth/token/introspection`（原登录客户端）或 `GET /oauth/userinfo` 验证，不进行本地 JWT 解析。
 
 ### 6.5 注销、撤销与授权取消
 
-- **RP 发起注销**：浏览器跳转 `end_session_endpoint`，参数：
+- **RP 发起注销**：浏览器跳转（或 POST）`end_session_endpoint`，参数：
   - `id_token_hint`（推荐）
   - `client_id`
-  - `post_logout_redirect_uri`（必须登记在白名单）
+  - `post_logout_redirect_uri`（必须登记在白名单；仅浏览器授权客户端可登记）
   - `state`（可选，原样回传）
-  - 平台结束平台登录会话，并按配置清理/结束 OIDC 会话。
-- **撤销单个 Token**：`POST /oauth/token/revocation`，参数 `token`、`token_type_hint=refresh_token|access_token`，客户端认证；撤销 Refresh Token 时同时撤销同 Grant 下 Access Token/ID Token 关联授权（至少使 Refresh 失效，Access Token 通过内省立即失效）。
+  - 平台结束当前平台登录会话，并按配置清理/结束当前浏览器 OIDC 会话；具体是否影响其他设备见 §8.4。
+- **撤销单个 Token**：`POST /oauth/token/revocation`，参数 `token`、`token_type_hint=refresh_token|access_token`，由**原签发客户端**认证；成功返回 HTTP 200 空响应体（O-SIM 兼容空体与 `{}`）。撤销 Refresh Token 时同时使同 Grant 下 Refresh 失效，Access Token 通过内省立即返回 `active=false`。
 - **用户取消授权**：用户在平台“已授权应用”页面撤销后，对应 Grant 全部失效，O-SIM 后续刷新/内省/UserInfo 失败；O-SIM 收到失败后应结束校队身份权益，但可保留游戏存档与独立账号。
-- **O-SIM 侧注销**：O-SIM 注销自己的游戏会话后，建议同时调用平台撤销接口撤销其持有的 Refresh Token；是否同时结束用户在平台的登录会话由 O-SIM 注销页产品决定，默认仅撤销 O-SIM 授权，不影响平台网页会话。
+- **O-SIM 侧注销**：O-SIM 注销自己的游戏会话后，建议同时调用平台撤销接口撤销其持有的 Refresh Token；默认仅撤销 O-SIM 授权，不影响平台网页会话。是否同时结束平台会话由 O-SIM 注销页产品决定。
 
 ---
 
@@ -375,9 +390,11 @@ O-SIM 服务端（或接收 JWT 的资源服务）必须：
 
 - 必须使用 HTTPS；仅本机开发允许 `http://127.0.0.1:<port>/...` 或 `http://localhost:<port>/...` 的 loopback，禁止公网明文 HTTP。
 - 精确字符串匹配：协议、主机、端口、路径、尾部斜杠均需一致；不允许通配符 `*`、不允许在登记 URI 中携带查询参数或 fragment。
-- 每个客户端至少登记：
-  - 1 个或多个 `redirect_uris`
-  - 1 个或多个 `post_logout_redirect_uris`
+- **适用范围**：回调地址与注销返回地址的登记要求仅适用于 **3 个浏览器授权客户端**（网页/Windows/Android 的 O-SIM 后端接收端点）；每个此类客户端至少登记：
+  - 1 个或多个 `redirect_uris`（O-SIM 后端 HTTPS 回调）
+  - 1 个或多个 `post_logout_redirect_uris`（仅当需要平台侧 RP 注销返回时）
+- **状态查询服务客户端**（`client_credentials`）**不登记** `redirect_uris` 与 `post_logout_redirect_uris`，不参与浏览器授权、UserInfo、内省或 RP 注销。
+- 设备自定义协议（如 `osim://auth/complete`）、Android App Link（`W/app/auth/complete`）及 O-SIM 自家配对/令牌领取地址不登记为平台 OAuth 回调，也不得作为平台授权跳转的目标。
 - 不允许开放重定向：授权请求中 `redirect_uri` 未精确匹配时，平台**不得**跳转到该地址，应在平台页面显示错误。
 - 测试环境与正式环境的回调地址分开登记；不得把正式环境 Client ID/Secret 用于测试环境。
 - 回调地址变更需走管理员/安全审批并记录审计；紧急封禁客户端可立即停用。
@@ -393,9 +410,9 @@ O-SIM 服务端（或接收 JWT 的资源服务）必须：
 | `client_type` | `confidential` / `public` |
 | `token_endpoint_auth_method` | `client_secret_basic`（推荐）或 `none` |
 | `client_secret` | 仅 confidential；创建/轮换时通过安全渠道一次性交付，平台只存强哈希 |
-| `redirect_uris` | 精确白名单数组 |
-| `post_logout_redirect_uris` | 注销后跳转白名单 |
-| `allowed_scopes` | 例如 `openid osim:identity offline_access profile`；`osim:real_name` 需单独审批 |
+| `redirect_uris` | 浏览器授权客户端的精确白名单数组；服务客户端为空 |
+| `post_logout_redirect_uris` | 浏览器授权客户端的注销后跳转白名单；服务客户端为空 |
+| `allowed_scopes` | 登录客户端 `openid osim:identity offline_access`（`profile` 可选、`osim:real_name` 单独审批）；服务客户端仅 `osim.accounts.read` |
 | `status` | `active` / `disabled` |
 | 联系人/环境 | 负责人、环境（test/prod）、申请原因 |
 
@@ -422,17 +439,18 @@ O-SIM 服务端（或接收 JWT 的资源服务）必须：
 | 学生 `account_status=enabled`，`member_status=active/trial/inactive` | 允许 | `account_status=enabled`，对应成员状态 | 非在役为退队/毕业，取消校队权益但不删游戏存档；试训是否可用校队权益由 O-SIM 决定 |
 | 学生 `pending`/`rejected`/`disabled` | 拒绝 | 登录页明确提示对应中文错误 | 不发放授权码 |
 | 教练 `account_status=enabled`（队长/教练/赛训组） | 允许（建议） | `member_role` 对应，`member_status=active` | 教练职位身份由 `member_role` 区分 |
-| 管理员 `administrator` | **默认拒绝** | `access_denied`/`ADMIN_NOT_ALLOWED` | 管理员身份不自动获得 O-SIM 权限；如需接入另行审批 |
+| 管理员 `administrator` | **默认拒绝** | 仅 `access_denied`（`error_description` 说明管理员账号不支持登录该应用） | 管理员身份不自动获得 O-SIM 权限；如需接入另行审批 |
 | 不存在账号 | 拒绝 | 通用登录失败提示 | 不泄露账号是否存在 |
 | 已撤销 O-SIM 授权 | 旧 Token 失效 | `invalid_grant` / 授权页重新同意 | 可重新授权，不自动恢复旧 Token |
 
 ### 8.4 触发授权撤销/重新认证的事件
 
-- 用户修改密码、管理员重置密码：撤销该用户全部 OIDC Grant/Refresh Token；下次需用新密码重新认证。
-- 管理员停用账号：撤销全部 OIDC Grant/Refresh Token，平台会话失效；后续授权/登录/刷新立即失败。
-- 用户取消 O-SIM 授权：该客户端 Grant 失效；其他已授权客户端不受影响。
+- 用户修改密码、管理员重置密码：撤销该用户全部 OIDC Grant/Refresh Token；对应旧登录客户端内省立即返回 `active=false`（即使账号状态仍为 `enabled`）；下次需用新密码重新认证。
+- 管理员停用账号：撤销全部 OIDC Grant/Refresh Token，平台会话失效；后续授权/登录/刷新立即失败；旧登录客户端内省返回 `active=false`。
+- 用户取消某客户端授权：仅该客户端 Grant 失效；其他已授权客户端不受影响。用户取消某客户端授权后重新授权，不恢复旧 Token。
 - 管理员启用账号：不恢复旧 Token，需重新登录授权。
-- 用户退出平台：结束平台登录会话与 OIDC 会话；已发给 O-SIM 的 Refresh Token 是否立即撤销可按配置决定，但 O-SIM 刷新时会受账号状态/授权状态约束，且 Access Token 最长 15 分钟有效。建议平台退出时同步撤销该用户全部 OIDC Refresh Token，使后续认证尽快失效。
+- 普通平台退出：仅结束当前浏览器会话/当前设备关联的平台会话，不批量撤销其他设备的已授权 Token（与 O-SIM “普通退出只影响当前设备”约定一致）；用户可在“已授权应用”中撤销其他客户端。密码修改/重置/停用与安全事件才执行全量撤销。
+- 旧授权失效判定：内省必须由原签发登录客户端执行，并在密码修改/重置/停用/取消授权后立即返回 `active=false`；状态接口 `account_status=enabled` 只说明账号可用，不能证明某客户端授权仍有效。
 
 ---
 

@@ -1,5 +1,7 @@
 {
+  "iss": "https://<PLATFORM_PUBLIC_ORIGIN>",
   "sub": "0123456789abcdef0123456789abcdef",
+  "profile_revision": 7,
   "memberships": [
     {
       "school_id": "sztu",

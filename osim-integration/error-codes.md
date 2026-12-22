@@ -6,6 +6,7 @@
 - 自定义 `/api/osim/v1/` 接口沿用平台风格：`{ "error": "中文说明", "code": "大写错误码", "details": 可选 }`。
 - `error_description` 仅用于人类排查，O-SIM 逻辑应依据 `error`/`code` 判断，不解析中文文案。
 - 所有错误响应不得包含堆栈、SQL、Token、密码或其他用户信息。
+- 内省端点对无效/过期/已撤销/授权失效的 Token 返回 HTTP 200 `{ "active": false }`（只要求 `active` 字段）；自定义 API 的 404 统一使用 `ACCOUNT_NOT_FOUND`；管理员拒绝登录 O-SIM 统一使用 OAuth `access_denied`（不使用独立 `ADMIN_NOT_ALLOWED` 错误码）。
 
 ## 2. OAuth/OIDC 标准错误（授权、Token、UserInfo、内省、撤销）
 

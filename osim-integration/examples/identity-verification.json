@@ -1,5 +1,6 @@
 {
   "sub": "0123456789abcdef0123456789abcdef",
+  "profile_revision": 7,
   "real_name": "示例队员甲",
   "real_name_verified": false,
   "verification_type": "team_review",

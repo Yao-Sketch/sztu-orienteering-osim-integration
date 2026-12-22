@@ -1,6 +1,6 @@
 # O-SIM 统一账号系统对接报告（第一阶段调研与接口设计草案）
 
-> 状态：**第一阶段完成，待双方确认后进入第二阶段实现**  
+> 状态：**第一阶段完成，已收到 O-SIM 反馈 v1.1 并按 A2 八项修订文档，详见 [FEEDBACK_RESPONSE.md](FEEDBACK_RESPONSE.md)；待负责人确认后进入第二阶段实现**  
 > 编写日期：2026-12-22  
 > 调研对象：校队竞训平台（SZTU Orienteering，仓库 `D:\code\sztu_orienteering`）  
 > 交付对象：校队管理系统负责人、O-SIM 开发 Agent  
@@ -122,6 +122,7 @@
 | [security.md](security.md) | 安全与隐私边界、禁止事项、威胁与防护、密钥与日志、数据最小化 |
 | [error-codes.md](error-codes.md) | OIDC/OAuth 标准错误、自定义错误码与处理建议 |
 | [testing.md](testing.md) | 测试环境接入方法、联调步骤、虚构测试用户规划、联合验收用例 |
+| [FEEDBACK_RESPONSE.md](FEEDBACK_RESPONSE.md) | 对 O-SIM 第一阶段反馈 v1.1 的逐条回复、A2 修订、E2/E3 平台侧答复 |
 | [openapi.yaml](openapi.yaml) | OpenAPI 3.1 文档（标准 OIDC 端点 + 自定义状态查询接口） |
 | [config.example.env](config.example.env) | 配置模板（全部密钥为占位符） |
 | [examples/](examples/) | 虚构 JSON 示例：用户资料、队伍关系、实名状态、禁用账号、错误响应 |

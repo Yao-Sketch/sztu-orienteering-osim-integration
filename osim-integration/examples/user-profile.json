@@ -1,12 +1,11 @@
 {
+  "iss": "https://<PLATFORM_PUBLIC_ORIGIN>",
   "sub": "0123456789abcdef0123456789abcdef",
   "user_id": "0123456789abcdef0123456789abcdef",
   "account_status": "enabled",
   "real_name_verified": false,
   "updated_at": 1797926400,
   "profile_revision": 7,
-  "nickname": null,
-  "avatar_url": null,
   "memberships": [
     {
       "school_id": "sztu",

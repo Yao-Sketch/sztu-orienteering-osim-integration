@@ -24,17 +24,22 @@
 
 > 当前仓库尚无正式测试部署与 OIDC 表结构；上述内容需在第二阶段落地并记录实际路径、配置与启动命令。
 
-### 2.2 测试客户端登记（建议）
+### 2.2 测试客户端登记（每环境 4 个：3 登录 + 1 状态查询）
 
-| 客户端 | 平台类型 | 回调地址（占位符） | Client Secret |
-| --- | --- | --- | --- |
-| O-SIM 网页端测试 | confidential（BFF） | `https://<OSIM_TEST_WEB_ORIGIN>/auth/sztu/callback` | `<TEST_WEB_CLIENT_SECRET>` 安全渠道交接 |
-| O-SIM Windows 端测试 | confidential（服务端代收）或 public + PKCE | `https://<OSIM_TEST_API_ORIGIN>/auth/sztu/windows/callback` 或 `http://127.0.0.1:<PORT>/callback` | 前者为 `<TEST_WINDOWS_CLIENT_SECRET>`；后者无密钥 |
-| O-SIM Android 端测试 | confidential（服务端代收）或 public + PKCE | `https://<OSIM_TEST_API_ORIGIN>/auth/sztu/android/callback` 或测试 App Link | 前者为 `<TEST_ANDROID_CLIENT_SECRET>`；后者无密钥 |
-| O-SIM 服务端状态查询/内省 | confidential + client_credentials | 无浏览器回调 | `<TEST_SERVER_CLIENT_SECRET>` |
+每个环境独立登记以下 4 个客户端；`W{环境}` 为 O-SIM 网页 Origin，`G{环境}` 为 O-SIM 游戏后端 API 源，完整 HTTPS URI 待 O-SIM 确认后精确登记：
 
-- Client ID 示例（虚构）：`osim-web-test`、`osim-windows-test`、`osim-android-test`、`osim-server-test`；实际值在 Phase 2 登记后通过安全渠道/配置表交付。
-- 授权 scope：`openid osim:identity offline_access`；可选 `profile`；`osim:real_name` 单独审批和同意。
+| 客户端 | 平台类型 | 回调 / 注销返回（拟议） | Client Secret | 允许调用 |
+| --- | --- | --- | --- | --- |
+| O-SIM 网页端测试 | confidential（网页同源后端） | 回调 `W测试/auth/sztu/callback`；注销返回 `W测试/auth/sztu/signed-out` | `<TEST_WEB_CLIENT_SECRET>` 安全渠道交接 | 换码、刷新自己的授权、UserInfo、**内省本客户端授权**、撤销本客户端 Token、结束会话 |
+| O-SIM Windows 端测试 | confidential（游戏后端代收） | 回调 `G测试/auth/sztu/windows/callback`；需要退出平台会话时 `G测试/auth/sztu/windows/signed-out` | `<TEST_WINDOWS_CLIENT_SECRET>` | 同上，由游戏后端调用；设备 `osim://` 深链不登记为平台回调 |
+| O-SIM Android 端测试 | confidential（游戏后端代收） | 回调 `G测试/auth/sztu/android/callback`；需要退出平台会话时 `G测试/auth/sztu/android/signed-out` | `<TEST_ANDROID_CLIENT_SECRET>` | 同上，由游戏后端调用；App Link 不登记为平台回调 |
+| O-SIM 状态查询服务端测试 | confidential，仅 `client_credentials` | **无浏览器回调、无注销返回地址** | `<TEST_SERVER_CLIENT_SECRET>` | 仅 `POST /oauth/token`（`client_credentials`，scope `osim.accounts.read`）与 `GET /api/osim/v1/accounts/{sub}/status`；**不得调用 UserInfo/内省/撤销用户 Token** |
+
+- Client ID 示例（虚构）：`osim-web-test`、`osim-windows-test`、`osim-android-test`、`osim-server-test`；实际值在 Phase 2 登记后交付，测试/正式环境不共用 Client ID/Secret。
+- 三端登录客户端授权 scope：`openid osim:identity offline_access`；首期不申请 `profile`、`osim:real_name`。
+- 三端统一由 **O-SIM 后端**创建/保存 `state`、`nonce`、PKCE `code_verifier`，系统浏览器完成平台授权，O-SIM 后端 HTTPS 回调换码；设备只收 60 秒一次性游戏票据（`osim://auth/complete` 或 App Links `W/app/auth/complete`）；平台不登记设备深链。
+- **内省归属**：Windows 端只能由其自身 Client ID 内省并撤销自己的授权，网页/Android 同理；状态查询客户端不内省。跨客户端内省不开放。
+- 测试表把“状态查询”和“用户 Token 内省”分开登记、分开验收。
 
 ### 2.3 虚构测试用户
 
@@ -45,13 +50,15 @@
 | T1 | 正常且已完成正式实名认证的队员（测试夹具标记） | 学号 `209900000001` | `enabled` | `member`，`active` | `00000000000000000000000000000001` | 可登录；`real_name_verified=true`；返回 membership |
 | T2 | 尚未完成实名认证的队员（仅队伍审核） | 学号 `209900000002` | `enabled` | `member`，`active` | `00000000000000000000000000000002` | 可登录；`real_name_verified=false`；`verification_type=team_review`（`osim:real_name` 才返回） |
 | T3 | 教练职位“队长” | 登录账号 `osim_test_captain` | `enabled` | `team_captain`，`active` | `00000000000000000000000000000003` | `member_role=team_captain`；不因教练身份获得 O-SIM 管理员 |
-| T3b | 教练/赛训组（可选） | `osim_test_coach` / `osim_test_staff` | `enabled` | `coach` / `training_staff` | `...0004` | 角色映射正确 |
+| T3b-1 | 教练职位“教练” | `osim_test_coach` | `enabled` | `coach`，`active` | `00000000000000000000000000000004` | 角色映射正确 |
+| T3b-2 | 教练职位“赛训组” | `osim_test_staff` | `enabled` | `training_staff`，`active` | `0000000000000000000000000000000b` | 角色映射正确，不获取管理后台权限 |
 | T4 | 已退队/毕业（非在役） | 学号 `209900000004` | `enabled` | `member`，`inactive`，`ended_on=2026-06-28` | `00000000000000000000000000000005` | 可认证以关联旧账号；`team_access_allowed=false`；校队权限取消，游戏存档保留 |
-| T5 | 账号被停用 | 学号 `209900000005` | `disabled` | 学生 `inactive/无效`（原状态保存） | `00000000000000000000000000000006` | 新登录/授权/刷新/刷新 Token 均失败；旧 Token 内省 `active=false`；存档保留 |
+| T5 | 账号被停用 | 学号 `209900000005` | `disabled` | 学生 `inactive/无效`（原状态保存） | `00000000000000000000000000000006` | 新登录/授权/刷新/刷新 Token 均失败；原登录客户端内省 `active=false`；存档保留 |
 | T6 | 尚未绑定 O-SIM 的新用户 | 学号 `209900000006` | `enabled` | `member`，`active` | `00000000000000000000000000000007` | 首次登录可创建唯一关联游戏账号；重复登录不重复创建 |
-| T7 | 试训队员（可选） | 学号 `209900000007` | `enabled` | `member`，`trial` | `00000000000000000000000000000008` | `member_status=trial`；权益由游戏策略验证 |
-| T8 | 待审核/被拒（可选） | 学号 `209900000008/0009` | `pending`/`rejected` | — | `...0009`/`...000a` | 授权页拒绝认证，不发放授权码 |
-| T9 | 管理员（权限隔离） | 登录账号 `osim_test_admin` | `enabled` | `administrator` | 不应获得 Token | 默认拒绝登录 O-SIM；不作为 O-SIM 管理员 |
+| T7 | 试训队员（可选） | 学号 `209900000007` | `enabled` | `member`，`trial` | `00000000000000000000000000000008` | `member_status=trial`；仅受邀参加指定队内训练，无正式队员资格，不能报名正式赛事 |
+| T8-1 | 待审核（可选） | 学号 `209900000008` | `pending` | — | `00000000000000000000000000000009` | 即使数据库成员状态暂为 active 也拒绝认证，不发放授权码 |
+| T8-2 | 被拒（可选） | 学号 `209900000009` | `rejected` | — | `0000000000000000000000000000000a` | 拒绝认证，不发放授权码 |
+| T9 | 管理员（权限隔离） | 登录账号 `osim_test_admin` | `enabled` | `administrator` | 不应获得 Token | 默认拒绝登录 O-SIM，返回 `access_denied`；不作为 O-SIM 管理员 |
 
 > T1 的“正式实名认证”仅作为第二阶段新增 `identity_verifications` 的测试夹具；当前系统没有正式实名认证功能，当前真实用户一律 `real_name_verified=false`。
 
@@ -60,11 +67,11 @@
 1. **确认配置信息**：双方交换 `issuer`、discovery URL、测试 Client ID（Secret 经安全渠道）、回调白名单、scope；O-SIM 提供各环境回调地址、Android 包名/签名指纹、Windows 回调方案。
 2. **读取 discovery**：O-SIM 后端请求 `GET /.well-known/openid-configuration`，核对 `issuer` 与配置一致，读取各端点和 `code_challenge_methods_supported`。
 3. **准备测试用户**：平台在隔离测试库创建 T1–T6 等虚构账号；O-SIM 使用安全交接的测试密码，不写入仓库。
-4. **实现授权发起**：生成 `state`、`nonce`、PKCE `code_verifier`/`S256 challenge`；确认回调地址与登记完全一致。
+4. **实现授权发起**：**O-SIM 后端**生成并保存 `state`、`nonce`、PKCE `code_verifier`/`S256 challenge`，以及环境、client_id、回调和设备领取凭证摘要；确认回调地址与登记完全一致（设备深链不登记）。
 5. **完成回调处理**：O-SIM 服务端校验 `state` 一次性与过期；用 `code` + `code_verifier` + 客户端认证调用 Token 端点；校验 ID Token（发现/ JWKS/`iss`/`aud`/`exp`/`nonce`）。
 6. **获取资料与关联账号**：调用 UserInfo 获取 `sub` 与 `memberships`；按 `(issuer, sub)` 查询或创建游戏账号；记录映射，更新 `profile_revision`。
 7. **建立游戏会话**：O-SIM 自己签发会话（网页 Cookie/桌面移动本地安全存储）；平台 Token 只保存在 O-SIM 服务端。
-8. **实现刷新与状态校验**：按 Access Token 剩余有效期刷新，保存轮换后的新 Refresh Token；关键操作前调用状态接口或内省。
+8. **实现刷新与状态校验**：按 Access Token 剩余有效期（≤2 分钟前）刷新，保存轮换后的新 Refresh Token；活跃会话每 5 分钟内复核校队权益，关键操作前由**原登录客户端**内省授权，并由**状态查询服务客户端**调用状态接口；资料更新读取 UserInfo，比较 `profile_revision`。
 9. **实现错误与降级**：对照 `error-codes.md` 处理 `invalid_grant`/`invalid_token`/`access_denied`/429/5xx；平台不可用时保留离线单机能力，不清存档。
 10. **实现注销/撤销入口**：O-SIM 注销游戏会话并撤销自己的 Refresh Token；平台侧“已授权应用”可撤销 O-SIM 授权。
 11. **联调回归**：按第 5 节验收用例执行并记录双方环境、时间、请求事件 ID（不记录 Token/密码）。
@@ -126,12 +133,17 @@ curl -sS "https://<OSIM_TEST_PLATFORM_ORIGIN>/api/osim/v1/accounts/<SUBJECT>/sta
 
 ### 5.1 额外技术验收（建议）
 
-- Discovery/JWKS 缓存与密钥轮换：未知 `kid` 能刷新 JWKS；旧密钥过渡期正常工作。
-- Refresh Token 轮换：每次刷新返回新值；旧值重放触发整个 Grant 撤销与告警。
-- 限流：超过阈值返回 429 + `Retry-After`，停止重试后恢复。
-- 桌面端深链：一次性票据 60 秒过期、二次使用失败；回调不携带平台 Token。
-- Android App Links：正确包名/签名指纹可唤起；错误签名无法被验证；不依赖未验证 scheme。
-- 错误提示不泄露账号是否存在（登录失败统一提示）；停用/待审核/被拒提示符合中文产品要求。
+- Discovery/JWKS 缓存与密钥轮换：Discovery/JWKS 可公开缓存；未知 `kid` 能限频刷新；旧密钥过渡期正常工作；伪造/错误算法 Tokens 被拒绝。
+- Refresh Token 轮换与并发：每次刷新返回新值；旧值重放触发整个 Grant 撤销与告警；同一授权并发刷新/重复换码有确定结果且不产生额外 Token。
+- 分客户端撤销隔离：仅撤销 Windows 授权后，Windows 内省 `active=false`、网页端仍可正常使用；不出现跨客户端内省提权。
+- 服务客户端边界：状态查询服务客户端只能调用状态接口；尝试调用 UserInfo/内省/撤销返回 403/`invalid_client`/拒绝。
+- 状态与授权分离：修改密码/重置/取消授权后，即使状态接口 `account_status=enabled`，原登录客户端内省也必须 `active=false`。
+- 版本与混乱数据：资料/成员/角色变更导致 `profile_revision` 递增；乱序事件/旧版本不覆盖新状态；重复或冲突 membership 暂停该队权益并重新查询。
+- 限流：超过阈值返回 429 + `Retry-After`，停止重试后恢复；共享校园出口 NAT 场景不因低阈值 IP 被误封；Token 端点 100 人/分钟同客户端登录压测满足预期。
+- 桌面端/Android 票据：一次性票据 60 秒过期、二次使用失败、错设备领取失败；回调/深链不携带平台 Token 或授权码；系统浏览器跨站回跳正常（含 Strict Cookie 兼容方案）。
+- Windows 回调只登记 O-SIM 后端 HTTPS 地址；Android `assetlinks.json` 正确包名/签名指纹可唤起，错误签名不被验证为 App Link；不依赖未验证 scheme。
+- 错误提示不泄露账号是否存在（登录失败统一提示）；停用/待审核/被拒/管理员拒绝提示符合中文产品要求；`access_denied` 不单独使用 `ADMIN_NOT_ALLOWED`。
+- 教练物理删除后状态/授权查询返回 404 `ACCOUNT_NOT_FOUND`；`sub` 永不复用；退队/毕业保留 O-SIM 存档与独立登录能力；平台离线时单机可玩且恢复后重新校验。
 
 ## 6. 测试结果记录模板（第二阶段使用）
 

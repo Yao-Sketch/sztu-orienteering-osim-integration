@@ -45,24 +45,29 @@
 - `state` 绑定浏览器会话、`nonce` 绑定 ID Token，校验失败拒绝。
 - ID Token 与 JWT Access Token 使用 RS256；O-SIM 校验签名、`iss`、`aud`、`exp`、`nbf`、`kid`；禁止接受 `alg=none` 或由客户端指定算法。
 - Refresh Token 每次轮换，重用检测撤销整个 Grant；服务端加密保存，不写日志。
+- 敏感/动态响应一律 `Cache-Control: no-store`（Token、授权码重定向、UserInfo、内省、撤销、会话结束、状态查询）；Discovery/JWKS 可公开缓存并遵循 `Cache-Control`。
+- 密码修改、重置、账号停用、取消授权后，原登录客户端内省旧授权必须立即返回 `active=false`；状态接口 `account_status=enabled` 不代表某客户端授权仍有效。普通平台退出仅影响当前设备会话，不批量撤销其他设备授权。
 - Token/授权码禁止出现在 URL 日志、错误上报、Referer；回调页设置 `Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
 - 所有 Cookie 使用 `Secure`（生产）、`HttpOnly`、合适的 `SameSite`；OIDC 会话 Cookie 与平台普通会话分开路径/属性时须保持同源校验。
-- Access Token 采用短时效 + 内省/状态查询；敏感操作实时复核。
+- Access Token 采用短时效 + 原登录客户端内省 + 服务状态接口校验；敏感操作实时复核，状态接口可查账号但不能替代授权内省。
 
 ### 3.2 客户端与回调
 
 - 回调地址精确匹配、HTTPS（仅本地 loopback 例外）；禁止通配符与开放重定向。
-- 客户端按平台分开登记，便于撤销与限流；Secret 仅存哈希，支持轮换。
-- Windows/Android 使用系统浏览器；客户端不内置 Client Secret；推荐 O-SIM 服务端换取 Token 后下发一次性短时票据。
-- Android App Links 使用 `assetlinks.json` 绑定包名与签名证书指纹；Windows 深链只接收一次性票据，不接受 Token/授权码。
-- O-SIM 游戏会话 Cookie/本地会话独立设置安全属性（HttpOnly、Secure、SameSite，桌面端使用系统安全存储）。
+- 客户端按平台分开登记（每环境 3 个登录客户端 + 1 个状态查询服务客户端），便于撤销与限流；Secret 仅存哈希，支持轮换。
+- Windows/Android 使用系统浏览器；客户端不内置 Client Secret；推荐 O-SIM 服务端换取 Token 后下发 60 秒一次性票据。
+- 三端校队侧 `state`、`nonce`、`code_verifier` 统一由 **O-SIM 后端** 创建、保存、消费；设备只保存一次性领取凭证/原设备证明，不接触 `code_verifier` 或平台 Token。
+- 平台只登记 O-SIM 后端 HTTPS 回调与注销返回地址；Windows `osim://`、Android App Link（`W/app/auth/complete`）及 O-SIM 自家令牌领取地址不登记为平台 OAuth 回调。Android App Links 使用 `assetlinks.json` 绑定包名与签名证书指纹；Windows 深链只接收一次性票据，不接受 Token/授权码。
+- 状态查询服务客户端无浏览器回调、无注销返回地址，不能调用 UserInfo/内省/撤销用户 Token。
+- 内省只能由原签发登录客户端执行；跨客户端内省不开放，避免授权边界扩散。
+- O-SIM 游戏会话 Cookie/本地会话独立设置安全属性（HttpOnly、Secure、SameSite，桌面/移动端使用系统安全存储）；游戏侧独立封禁仍然有效。
 
 ### 3.3 OIDC Provider 运行安全
 
 - 签名私钥不落 Git；生产/测试分离；文件权限 0600 或放 Secret Manager；支持多 `kid` 轮换与紧急吊销。
 - Client Secret 至少 256 bit 随机，数据库只存强哈希；交付仅一次，经安全渠道。
 - 授权页/同意页做点击劫持防护（现有 `X-Frame-Options: DENY`、CSP `frame-ancestors 'none'` 保持）；登录表单防 CSRF/暴力破解；错误提示不枚举账号。
-- 限流维度：IP、账号、客户端、`sub`；429 返回 `Retry-After`；采用可解释的退避与告警，防止分布式撞库（可后续加验证码/风险评分）。
+- 限流维度：IP、账号、客户端、`sub`；429 返回 `Retry-After`；采用可解释的退避与告警，防止分布式撞库（后续可加验证码/风险评分）。对校园共享出口/后端共享出口不以低阈值纯 IP 限流阻断，登录失败以账号+IP 退避为主；服务客户端出口 IP 可登记白名单（待 O-SIM 提供）。
 - 输入校验：`redirect_uri` 精确匹配；`scope` 白名单；拒绝重复参数、超长参数、非法编码；`sub` 格式校验。
 - 审计日志（写入现有 `audit_logs` 或新增安全日志，不记明文 Token/密码）：
   - OIDC 客户端登记/修改/停用/Secret 轮换

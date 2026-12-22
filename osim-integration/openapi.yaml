@@ -175,30 +175,21 @@ paths:
         content:
           application/x-www-form-urlencoded:
             schema:
-              type: object
-              required: [grant_type]
-              properties:
-                grant_type:
-                  type: string
-                  enum: [authorization_code, refresh_token, client_credentials]
-                code:
-                  type: string
-                redirect_uri:
-                  type: string
-                  format: uri
-                code_verifier:
-                  type: string
-                refresh_token:
-                  type: string
-                scope:
-                  type: string
-                client_id:
-                  type: string
-                client_secret:
-                  type: string
+              oneOf:
+                - $ref: '#/components/schemas/TokenRequestAuthorizationCode'
+                - $ref: '#/components/schemas/TokenRequestRefresh'
+                - $ref: '#/components/schemas/TokenRequestClientCredentials'
+              discriminator:
+                propertyName: grant_type
+                mapping:
+                  authorization_code: '#/components/schemas/TokenRequestAuthorizationCode'
+                  refresh_token: '#/components/schemas/TokenRequestRefresh'
+                  client_credentials: '#/components/schemas/TokenRequestClientCredentials'
       responses:
         '200':
-          description: Token 响应
+          description: |
+            Token 响应。授权码首次交换携带 openid 时必须含 id_token；授予 offline_access 时返回 refresh_token；
+            刷新成功时必须返回轮换后的新 refresh_token；client_credentials 不返回 id_token/refresh_token。
           headers:
             Cache-Control:
               schema:
@@ -207,7 +198,10 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/TokenResponse'
+                oneOf:
+                  - $ref: '#/components/schemas/AuthorizationCodeTokenResponse'
+                  - $ref: '#/components/schemas/RefreshTokenResponse'
+                  - $ref: '#/components/schemas/ClientCredentialsTokenResponse'
         '400':
           description: 参数或授权错误
           content:
@@ -293,6 +287,16 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OAuthError'
+        '429':
+          description: 限流
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
   /oauth/token/introspection:
     post:
       tags: [OIDC]
@@ -331,10 +335,20 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/OAuthError'
+        '429':
+          description: 请求过于频繁
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
   /oauth/token/revocation:
     post:
       tags: [OIDC]
-      summary: 撤销 Access Token 或 Refresh Token
+      summary: 撤销 Access Token 或 Refresh Token（仅原签发客户端）
       security:
         - clientBasic: []
         - {}
@@ -355,14 +369,7 @@ paths:
                   type: string
       responses:
         '200':
-          description: 撤销成功（未知 Token 也返回成功以避免探测）
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  revoked:
-                    type: boolean
+          description: 撤销成功，HTTP 200 空响应体（对未知 Token 同样返回成功以避免探测；O-SIM 同时兼容空体与 {}）
         '400':
           description: 请求错误
           content:
@@ -371,6 +378,16 @@ paths:
                 $ref: '#/components/schemas/OAuthError'
         '401':
           description: 客户端认证失败
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OAuthError'
+        '429':
+          description: 请求过于频繁
+          headers:
+            Retry-After:
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -410,6 +427,58 @@ paths:
                 type: string
         '400':
           description: 回调地址未登记等错误（不跳转用户提供地址）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformError'
+        '429':
+          description: 请求过于频繁
+          headers:
+            Retry-After:
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformError'
+    post:
+      tags: [OIDC]
+      summary: RP 发起注销（POST，表单参数）
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              type: object
+              properties:
+                id_token_hint:
+                  type: string
+                client_id:
+                  type: string
+                post_logout_redirect_uri:
+                  type: string
+                  format: uri
+                state:
+                  type: string
+      responses:
+        '302':
+          description: 注销成功并跳转已登记地址，或显示已退出页面
+          headers:
+            Location:
+              schema:
+                type: string
+        '400':
+          description: 回调地址未登记等错误（不跳转用户提供地址）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformError'
+        '429':
+          description: 请求过于频繁
+          headers:
+            Retry-After:
+              schema:
+                type: integer
           content:
             application/json:
               schema:
@@ -459,6 +528,9 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlatformError'
+              example:
+                error: 未找到该账号。
+                code: ACCOUNT_NOT_FOUND
         '429':
           description: 限流
           headers:
@@ -469,6 +541,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PlatformError'
+        '500':
+          description: 平台内部错误
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformError'
+              example:
+                error: 系统暂时无法处理请求，请稍后重试。
+                code: INTERNAL_ERROR
+        '503':
+          description: 平台暂时不可用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlatformError'
+              example:
+                error: 服务暂时不可用，请稍后重试。
+                code: SERVICE_UNAVAILABLE
   /api/health:
     get:
       tags: [System]
@@ -545,10 +635,17 @@ components:
           type: array
           items:
             type: string
+          description: 用户可申请的 scope；osim.accounts.read 不在此列表，不向普通用户申请
+        osim_service_scopes_supported:
+          type: array
+          items:
+            type: string
+          description: 仅服务端 client_credentials 可用的 scope，当前为 osim.accounts.read
         claims_supported:
           type: array
           items:
             type: string
+          description: 包含 profile_revision、real_name_verified、memberships 等
         code_challenge_methods_supported:
           type: array
           items:
@@ -605,10 +702,56 @@ components:
           description: 中文错误说明
         code:
           type: string
-          examples: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, RATE_LIMITED, NOT_FOUND, INTERNAL_ERROR]
+          examples: [VALIDATION_ERROR, UNAUTHORIZED, FORBIDDEN, RATE_LIMITED, ACCOUNT_NOT_FOUND, INTERNAL_ERROR, SERVICE_UNAVAILABLE]
         details:
           description: 可选详细信息
-    TokenResponse:
+    TokenRequestAuthorizationCode:
+      type: object
+      required: [grant_type, code, redirect_uri, code_verifier]
+      properties:
+        grant_type:
+          type: string
+          const: authorization_code
+        code:
+          type: string
+        redirect_uri:
+          type: string
+          format: uri
+        code_verifier:
+          type: string
+          description: PKCE S256 code_verifier
+        client_id:
+          type: string
+          description: public 客户端必填；confidential 可用 Basic 认证
+    TokenRequestRefresh:
+      type: object
+      required: [grant_type, refresh_token]
+      properties:
+        grant_type:
+          type: string
+          const: refresh_token
+        refresh_token:
+          type: string
+        scope:
+          type: string
+          description: 可选；不得扩大原授权范围
+        client_id:
+          type: string
+          description: public 客户端必填；confidential 可用 Basic 认证
+    TokenRequestClientCredentials:
+      type: object
+      required: [grant_type, scope]
+      properties:
+        grant_type:
+          type: string
+          const: client_credentials
+        scope:
+          type: string
+          const: osim.accounts.read
+        client_id:
+          type: string
+          description: 可选；推荐使用 Basic 认证
+    BaseTokenResponse:
       type: object
       required: [access_token, token_type, expires_in]
       properties:
@@ -620,17 +763,44 @@ components:
         expires_in:
           type: integer
           examples: [900]
-        refresh_token:
-          type: string
-          description: 授予 offline_access 时返回；每次刷新轮换
-        id_token:
-          type: string
-          description: 带 openid 的授权码/刷新流程返回；RS256 签名 JWT
         scope:
           type: string
+    AuthorizationCodeTokenResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseTokenResponse'
+        - type: object
+          required: [id_token]
+          properties:
+            id_token:
+              type: string
+              description: 授权码首次交换带 openid 时必返；RS256 签名 JWT
+            refresh_token:
+              type: string
+              description: 授予 offline_access 时返回；每次刷新轮换
+    RefreshTokenResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseTokenResponse'
+        - type: object
+          required: [refresh_token]
+          properties:
+            refresh_token:
+              type: string
+              description: 刷新成功必须返回轮换后的新值
+            id_token:
+              type: string
+              description: 按 OIDC 规则可返回的新 ID Token
+    ClientCredentialsTokenResponse:
+      allOf:
+        - $ref: '#/components/schemas/BaseTokenResponse'
+        - type: object
+          required: [scope]
+          properties:
+            scope:
+              type: string
+              const: osim.accounts.read
     Membership:
       type: object
-      required: [school_id, team_id, team_name, member_id, member_role, member_status]
+      required: [school_id, school_name, team_id, team_name, member_id, member_role, member_status]
       properties:
         school_id:
           type: string
@@ -660,11 +830,15 @@ components:
           format: date
     UserInfo:
       type: object
-      required: [sub, user_id, account_status, memberships]
+      required: [iss, sub, user_id, account_status, real_name_verified, updated_at, profile_revision, memberships]
       properties:
+        iss:
+          type: string
+          format: uri
+          description: 必须与 Discovery 的 issuer 精确一致
         sub:
           type: string
-          description: 永久稳定用户标识（users.id），跨客户端一致
+          description: 永久稳定用户标识（users.id），跨客户端一致；须与 ID Token/已关联身份一致
         user_id:
           type: string
           description: 与 sub 相同的兼容别名
@@ -673,13 +847,13 @@ components:
           enum: [enabled, disabled, pending, rejected, deactivated]
         real_name_verified:
           type: boolean
-          description: 是否完成正式实名认证；当前真实用户为 false
+          description: 是否完成正式实名认证；必返，当前真实用户为 false；缺失按未证明/否处理
         updated_at:
           type: integer
           description: 资料最后变更时间（Unix 秒，独立于登录时间）
         profile_revision:
           type: integer
-          description: 资料/状态版本号，单调递增
+          description: 账号级单调整数，与状态接口返回同一版本；资料/账号/角色/成员/实名变更递增，普通登录不递增
         nickname:
           type: [string, 'null']
           description: 需 profile scope；当前为 null
@@ -704,6 +878,7 @@ components:
     IntrospectionResponse:
       type: object
       required: [active]
+      description: 无效/过期/撤销/授权失效时仅返回 active=false（至少含 active 字段）；仅原签发登录客户端可内省自己的 Token
       properties:
         active:
           type: boolean
