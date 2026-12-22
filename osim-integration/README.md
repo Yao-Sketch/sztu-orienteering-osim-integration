@@ -8,6 +8,17 @@
 
 ---
 
+## 0. 协作维护约定（2026-12-22 起）
+
+- 本资料包所在公开仓库 `Yao-Sketch/sztu-orienteering-osim-integration` 由校队平台侧与 O-SIM 侧**共同维护**：技术决策、接口协议、字段约定、测试结论和开发进度直接在本仓库更新，不再仅靠聊天或单独文件传递。
+- 双方指定人员/Agent 均以仓库 `main` 最新内容为准；修改前先拉取最新内容，涉及接口破坏性变更、字段语义调整或安全边界变更时，先提交文档变更并说明影响，双方确认后再进入实现。
+- 文档修改与决策记录使用清晰提交说明；不覆盖对方未完成的修改；有分歧时在对应文档中标记“待确认/替代方案”并说明理由。
+- 仓库内禁止提交真实账号密码、Client Secret、私钥、Token、真实队员隐私数据或生产环境密钥；测试凭据仍通过安全渠道交接。
+- 当前仍处于第一阶段接口收口阶段；任何开发、生产环境、客户端登记与上线动作均以双方负责人明确授权为准。
+- O-SIM 开发 Agent 的最新处理提示词见 [HANDOFF_PROMPT_V2.md](HANDOFF_PROMPT_V2.md)。
+
+---
+
 ## 1. 一页结论
 
 ### 1.1 现有系统真实情况
@@ -122,6 +133,8 @@
 | [security.md](security.md) | 安全与隐私边界、禁止事项、威胁与防护、密钥与日志、数据最小化 |
 | [error-codes.md](error-codes.md) | OIDC/OAuth 标准错误、自定义错误码与处理建议 |
 | [testing.md](testing.md) | 测试环境接入方法、联调步骤、虚构测试用户规划、联合验收用例 |
+| [HANDOFF_PROMPT.md](HANDOFF_PROMPT.md) | 给 O-SIM 开发 Agent 的初始处理提示词（v1） |
+| [HANDOFF_PROMPT_V2.md](HANDOFF_PROMPT_V2.md) | 回复 O-SIM 反馈 v1.1、继续第一阶段收口的最新提示词（v2） |
 | [FEEDBACK_RESPONSE.md](FEEDBACK_RESPONSE.md) | 对 O-SIM 第一阶段反馈 v1.1 的逐条回复、A2 修订、E2/E3 平台侧答复 |
 | [openapi.yaml](openapi.yaml) | OpenAPI 3.1 文档（标准 OIDC 端点 + 自定义状态查询接口） |
 | [config.example.env](config.example.env) | 配置模板（全部密钥为占位符） |
