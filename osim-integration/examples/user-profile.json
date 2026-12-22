@@ -1,0 +1,23 @@
+{
+  "sub": "0123456789abcdef0123456789abcdef",
+  "user_id": "0123456789abcdef0123456789abcdef",
+  "account_status": "enabled",
+  "real_name_verified": false,
+  "updated_at": 1797926400,
+  "profile_revision": 7,
+  "nickname": null,
+  "avatar_url": null,
+  "memberships": [
+    {
+      "school_id": "sztu",
+      "school_name": "深圳技术大学",
+      "team_id": "sztu-orienteering",
+      "team_name": "深圳技术大学定向越野队",
+      "member_id": "0123456789abcdef0123456789abcdef",
+      "member_role": "member",
+      "member_status": "active",
+      "joined_on": "2024-09-01",
+      "ended_on": null
+    }
+  ]
+}
